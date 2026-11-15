@@ -190,16 +190,13 @@ func (l *Listener) Listen(ctx context.Context, handler EnvelopeHandler) error {
 		default:
 		}
 
-		if err := l.connect(ctx, eventURL, handler); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			// Reconnect after delay
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(5 * time.Second):
-			}
+		// Both clean EOF and connection errors require a retry delay.
+		// Otherwise a server that closes streams can cause a tight reconnect loop.
+		_ = l.connect(ctx, eventURL, handler)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
 		}
 	}
 }
