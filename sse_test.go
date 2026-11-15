@@ -2,12 +2,14 @@ package signalcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -406,5 +408,26 @@ func TestListenerBoundsErrorResponseBody(t *testing.T) {
 	}
 	if !body.closed {
 		t.Error("error response body was not closed")
+	}
+}
+
+// A server that closes a successful stream must not trigger a reconnect storm.
+func TestListenerDelaysReconnectAfterEOF(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	listener := NewListener(NewClient(server.URL, "account"))
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	err := listener.Listen(ctx, func(Envelope) error { return nil })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Listen returned %v; want context deadline", err)
+	}
+	if count := requests.Load(); count != 1 {
+		t.Fatalf("opened %d streams before retry delay elapsed; want 1", count)
 	}
 }
