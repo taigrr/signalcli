@@ -87,7 +87,12 @@ func (d *Daemon) Watch(ctx context.Context, cfg WatchConfig) error {
 	// derive it if the caller didn't set an explicit heap.
 	d.mu.Lock()
 	if d.config.JavaMaxHeapMB <= 0 {
-		heapMB := int(cfg.MemoryLimit * 3 / 4 / (1024 * 1024))
+		// Split the quotient and remainder before multiplying to avoid
+		// overflowing uint64 for large limits while preserving rounding.
+		heapBytes := cfg.MemoryLimit/4*3 + cfg.MemoryLimit%4*3/4
+		// Clamp before converting so the cap also fits int on 32-bit hosts.
+		maxInt := uint64(^uint(0) >> 1)
+		heapMB := int(min(heapBytes/(1024*1024), maxInt))
 		// Floor to a JVM-viable minimum so tiny limits don't truncate to 0
 		// (which buildEnv treats as "no cap", leaving the JVM uncapped).
 		heapMB = max(heapMB, 32)

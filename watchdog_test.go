@@ -2,6 +2,7 @@ package signalcli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"testing"
@@ -132,5 +133,34 @@ func TestWatchTriggersRestart(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Error("watchdog did not trigger a restart")
+	}
+}
+
+func TestWatchHeapDerivationBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		limit    uint64
+		explicit int
+		want     uint64
+	}{
+		{name: "tiny limit", limit: 1, want: 32},
+		{name: "ordinary limit", limit: 256 << 20, want: 192},
+		{name: "fractional MiB", limit: (256 << 20) + (1 << 20) - 1, want: 192},
+		{name: "multiplication overflow", limit: 1 << 63, want: 6597069766656},
+		{name: "maximum limit", limit: ^uint64(0), want: 13194139533311},
+		{name: "explicit heap", limit: ^uint64(0), explicit: 128, want: 128},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := NewDaemon(DaemonConfig{JavaMaxHeapMB: tc.explicit})
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := daemon.Watch(ctx, WatchConfig{MemoryLimit: tc.limit}); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Watch error = %v, want context.Canceled", err)
+			}
+			want := int(min(tc.want, uint64(^uint(0)>>1)))
+			if got := daemon.config.JavaMaxHeapMB; got != want {
+				t.Errorf("derived heap = %d MiB, want %d", got, want)
+			}
+		})
 	}
 }
